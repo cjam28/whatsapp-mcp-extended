@@ -313,13 +313,18 @@ func (c *Client) GetProfilePicture(jidStr string, preview bool) (*localTypes.Pro
 
 // GetBlockedUsers returns the list of currently blocked users.
 func (c *Client) GetBlockedUsers() ([]localTypes.BlockedUser, error) {
-	blocklist, err := c.GetBlocklist(context.Background())
+	blocklist, err := c.GetBlocklist(context.Background(), "")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get blocklist: %v", err)
 	}
 
-	users := make([]localTypes.BlockedUser, len(blocklist.JIDs))
-	for i, jid := range blocklist.JIDs {
+	users := make([]localTypes.BlockedUser, len(blocklist.Items))
+	for i, item := range blocklist.Items {
+		// Prefer the phone-number JID; fall back to the LID when WhatsApp hides it.
+		jid := item.PN
+		if jid.IsEmpty() {
+			jid = item.LID
+		}
 		users[i] = localTypes.BlockedUser{JID: jid.String()}
 	}
 	return users, nil
@@ -343,7 +348,12 @@ func (c *Client) UpdateBlockedUser(jidStr string, action string) error {
 		return fmt.Errorf("invalid action: %s (must be 'block' or 'unblock')", action)
 	}
 
-	_, err = c.UpdateBlocklist(context.Background(), jid, blockAction)
+	// Updates must carry the current blocklist hash.
+	current, err := c.GetBlocklist(context.Background(), "")
+	if err != nil {
+		return fmt.Errorf("failed to get blocklist: %v", err)
+	}
+	_, err = c.UpdateBlocklist(context.Background(), jid, blockAction, current.DHash)
 	if err != nil {
 		return fmt.Errorf("failed to update blocklist: %v", err)
 	}
@@ -421,7 +431,7 @@ func (c *Client) SendTypingIndicator(chatJID string, state string) error {
 // SetAboutText updates the user's profile "About" status text.
 // This is the text shown in the profile, not ephemeral status broadcasts.
 func (c *Client) SetAboutText(text string) error {
-	return c.SetStatusMessage(context.Background(), text)
+	return c.SetStatusMessage(context.Background(), types.SetStatusInput{Text: &text})
 }
 
 // SetDisappearingTimer sets the disappearing messages timer for a chat.
